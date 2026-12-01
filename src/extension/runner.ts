@@ -2,6 +2,7 @@
 import * as vscode from "vscode";
 import { bindWorkspaceFolder, debugName } from "../shared/workspace";
 import { isRoot, projectAt, type Project } from "./projects";
+import { runProjectTask } from "./projectTasks";
 import { readProject, type ConfigRef } from "./store";
 
 const LAST_RUN = "runConfigs.lastRun";
@@ -77,16 +78,25 @@ export class Runner implements vscode.Disposable {
       items.find((i) => i.section === section && i.name === name);
     const members =
       ref.section === "compounds" ? (find("compounds", ref.name)?.model.members ?? []) : [ref.name];
+    // The compound's own preLaunchTask runs first, then each member's, as VS Code does.
+    const compoundTask = find("compounds", ref.name)?.model.preLaunchTask.trim();
+    if (ref.section === "compounds" && compoundTask) {
+      if (!(await runProjectTask(ref.project, compoundTask))) return false;
+    }
     const results: boolean[] = [];
     const started: string[] = [];
     for (const name of members) {
       const config = find("configurations", name);
       if (!config) continue;
+      const task = config.model.preLaunchTask.trim();
+      if (task && !(await runProjectTask(ref.project, task))) return false;
       const entry = bindWorkspaceFolder(config.entry, ref.project.uri.fsPath);
       const debugConfig = {
         ...entry,
         name: debugName(name, ref.project.name),
       } as vscode.DebugConfiguration;
+      // VS Code would look the task up in the workspace folder's tasks.json, where it is not.
+      delete debugConfig.preLaunchTask;
       const ok = await vscode.debug.startDebugging(ref.project.workspace, debugConfig, { noDebug });
       results.push(ok);
       started.push(debugConfig.name);

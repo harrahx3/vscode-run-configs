@@ -34,7 +34,7 @@ const files = {
     ]
 }
 `,
-  // A sub-project of the workspace: its own launch.json, shown as a group of its own.
+  // A sub-project of the workspace: its own launch.json and tasks.json, shown as a group of its own.
   "web/.vscode/launch.json": `{
     "version": "0.2.0",
     "configurations": [
@@ -52,6 +52,22 @@ const files = {
             "command": "npm run wait",
             "cwd": "\${workspaceFolder}",
         },
+        {
+            "name": "Serve after task",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "npm run wait",
+            "cwd": "\${workspaceFolder}",
+            "preLaunchTask": "Mark web",
+        },
+        {
+            "name": "Serve after failure",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "npm run wait",
+            "cwd": "\${workspaceFolder}",
+            "preLaunchTask": "Fail web",
+        },
     ],
     "compounds": [
         {
@@ -62,6 +78,27 @@ const files = {
     ],
 }
 `,
+  // The tasks of that sub-project; "Mark web" leaves a marker file behind.
+  "web/.vscode/tasks.json": `{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Mark web",
+            "type": "shell",
+            "command": "node",
+            "args": ["mark.mjs"],
+            "options": { "cwd": "\${workspaceFolder}" },
+        },
+        {
+            "label": "Fail web",
+            "type": "process",
+            "command": "node",
+            "args": ["-e", "process.exit(1)"],
+        },
+    ],
+}
+`,
+  "web/mark.mjs": 'import { writeFileSync } from "node:fs";\nwriteFileSync("marker.txt", "ok");\n',
 };
 for (const [path, text] of Object.entries(files)) {
   mkdirSync(dirname(join(target, path)), { recursive: true });

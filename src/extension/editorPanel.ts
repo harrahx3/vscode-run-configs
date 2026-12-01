@@ -11,7 +11,8 @@ import {
 } from "../shared/model";
 import { detect } from "./detect";
 import { webviewHtml } from "./html";
-import type { Project } from "./projects";
+import { isRoot, type Project } from "./projects";
+import { projectTaskLabels } from "./projectTasks";
 import type { Runner } from "./runner";
 import { readProject, revealEntry, saveEntry } from "./store";
 import { allTemplates, hiddenKinds, saveAsTemplate } from "./templates";
@@ -132,7 +133,8 @@ export class EditorPanel {
     });
     const [detection, tasks] = await Promise.all([
       detect(project).catch(() => undefined),
-      tasksWithin(3000),
+      // The workspace's tasks, or a sub-project's own tasks.json (VS Code does not list those).
+      isRoot(project) ? tasksWithin(3000) : projectTaskLabels(project),
     ]);
     if (detection) this.post({ type: "hints", hints: detection.hints, tasks });
   }

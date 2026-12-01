@@ -102,6 +102,8 @@ const tests: [string, () => Promise<void>][] = [
         "Wait a minute",
         "Serve web",
         "Serve web again",
+        "Serve after task",
+        "Serve after failure",
         "Serve both",
       ]);
       const { item } = await itemNamed("Wait a minute");
@@ -122,7 +124,7 @@ const tests: [string, () => Promise<void>][] = [
       const children = await tree.getChildren(web);
       assert.deepStrictEqual(
         children.map((n: any) => n.config.name),
-        ["Serve web", "Serve web again", "Serve both"],
+        ["Serve web", "Serve web again", "Serve after task", "Serve after failure", "Serve both"],
       );
     },
   ],
@@ -157,6 +159,47 @@ const tests: [string, () => Promise<void>][] = [
       });
       await vscode.commands.executeCommand("runConfigs.stop", (await itemNamed("Serve web")).node);
       await ended;
+    },
+  ],
+  [
+    "a sub-project's preLaunchTask runs first: its configuration starts once the task is done",
+    async () => {
+      const started = new Promise<vscode.DebugSession>((resolve) => {
+        const sub = vscode.debug.onDidStartDebugSession((s) => {
+          if (s.configuration.name === "web · Serve after task") {
+            sub.dispose();
+            resolve(s);
+          }
+        });
+      });
+      await vscode.commands.executeCommand(
+        "runConfigs.run",
+        (await itemNamed("Serve after task")).node,
+      );
+      const session = await started;
+      // The task of the sub-project's tasks.json left its marker behind before the start.
+      await vscode.workspace.fs.stat(vscode.Uri.joinPath(folder().uri, "web", "marker.txt"));
+      assert.strictEqual(session.configuration.preLaunchTask, undefined);
+      await vscode.debug.stopDebugging(session);
+    },
+  ],
+  [
+    "a sub-project's failing preLaunchTask keeps its configuration from starting",
+    async () => {
+      let started = false;
+      const sub = vscode.debug.onDidStartDebugSession((s) => {
+        if (s.configuration.name === "web · Serve after failure") started = true;
+      });
+      try {
+        // The command waits for the task, so the answer is known when it returns.
+        await vscode.commands.executeCommand(
+          "runConfigs.run",
+          (await itemNamed("Serve after failure")).node,
+        );
+        assert.strictEqual(started, false);
+      } finally {
+        sub.dispose();
+      }
     },
   ],
   [

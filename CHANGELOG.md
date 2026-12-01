@@ -7,6 +7,9 @@
   `.vscode/launch.json`. Running one of them starts it in its own folder; its debug session is
   named `project · configuration`. A compound with **Stop them all when one stops** works in a
   sub-project too: stopping one member stops the others.
+- **Tasks in a sub-project**: a configuration's **Task to run first** (`preLaunchTask`) is
+  read from the sub-project's own `.vscode/tasks.json` and runs before it starts; the configuration
+  does not start if the task fails. The form lists that file's tasks.
 
 ## 1.1.1 — 2026-11-23
 
