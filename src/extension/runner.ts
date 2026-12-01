@@ -18,6 +18,8 @@ export class Runner implements vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
   private readonly disposables: vscode.Disposable[] = [this.changed];
+  /** Debug names of the members of sub-project compounds that stop together. */
+  private readonly stopGroups: string[][] = [];
 
   constructor(private readonly state: vscode.Memento) {
     for (const s of vscode.debug.activeDebugSession ? [vscode.debug.activeDebugSession] : [])
@@ -30,6 +32,7 @@ export class Runner implements vscode.Disposable {
       }),
       vscode.debug.onDidTerminateDebugSession((s) => {
         if (this.sessions.delete(s)) this.changed.fire();
+        this.stopGroupOf(s);
       }),
     );
   }
@@ -75,6 +78,7 @@ export class Runner implements vscode.Disposable {
     const members =
       ref.section === "compounds" ? (find("compounds", ref.name)?.model.members ?? []) : [ref.name];
     const results: boolean[] = [];
+    const started: string[] = [];
     for (const name of members) {
       const config = find("configurations", name);
       if (!config) continue;
@@ -83,11 +87,27 @@ export class Runner implements vscode.Disposable {
         ...entry,
         name: debugName(name, ref.project.name),
       } as vscode.DebugConfiguration;
-      results.push(
-        await vscode.debug.startDebugging(ref.project.workspace, debugConfig, { noDebug }),
-      );
+      const ok = await vscode.debug.startDebugging(ref.project.workspace, debugConfig, { noDebug });
+      results.push(ok);
+      started.push(debugConfig.name);
     }
+    // VS Code applies "stop them all" only to the compounds of workspace folders; here it is ours.
+    if (
+      ref.section === "compounds" &&
+      find("compounds", ref.name)?.model.stopAll &&
+      started.length > 1
+    )
+      this.stopGroups.push(started);
     return results.length > 0 && results.every(Boolean);
+  }
+
+  /** When a member of a stop-together group ends, the other members of its group are stopped. */
+  private stopGroupOf(ended: vscode.DebugSession): void {
+    const i = this.stopGroups.findIndex((g) => g.includes(ended.configuration.name));
+    if (i < 0) return;
+    const [group] = this.stopGroups.splice(i, 1);
+    for (const s of this.sessions)
+      if (s !== ended && group.includes(s.configuration.name)) void vscode.debug.stopDebugging(s);
   }
 
   async stop(ref: ConfigRef, members: readonly string[] = []): Promise<void> {

@@ -45,7 +45,21 @@ const files = {
             "command": "npm run wait",
             "cwd": "\${workspaceFolder}",
         },
-    ]
+        {
+            "name": "Serve web again",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "npm run wait",
+            "cwd": "\${workspaceFolder}",
+        },
+    ],
+    "compounds": [
+        {
+            "name": "Serve both",
+            "configurations": ["Serve web", "Serve web again"],
+            "stopAll": true,
+        },
+    ],
 }
 `,
 };

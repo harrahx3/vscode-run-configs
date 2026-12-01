@@ -98,7 +98,12 @@ const tests: [string, () => Promise<void>][] = [
     "the side panel lists the configurations of launch.json",
     async () => {
       assert.ok((await api()).tree, "extension activated");
-      assert.deepStrictEqual(await labels(), ["Wait a minute", "Serve web"]);
+      assert.deepStrictEqual(await labels(), [
+        "Wait a minute",
+        "Serve web",
+        "Serve web again",
+        "Serve both",
+      ]);
       const { item } = await itemNamed("Wait a minute");
       assert.strictEqual(item.description, "npm run wait in web");
       assert.strictEqual(item.contextValue, "config.idle");
@@ -117,7 +122,7 @@ const tests: [string, () => Promise<void>][] = [
       const children = await tree.getChildren(web);
       assert.deepStrictEqual(
         children.map((n: any) => n.config.name),
-        ["Serve web"],
+        ["Serve web", "Serve web again", "Serve both"],
       );
     },
   ],
@@ -152,6 +157,34 @@ const tests: [string, () => Promise<void>][] = [
       });
       await vscode.commands.executeCommand("runConfigs.stop", (await itemNamed("Serve web")).node);
       await ended;
+    },
+  ],
+  [
+    "a sub-project compound with stop them all: stopping one member stops the other",
+    async () => {
+      const sessions = new Map<string, vscode.DebugSession>();
+      const ended = new Set<string>();
+      const started = vscode.debug.onDidStartDebugSession((s) =>
+        sessions.set(s.configuration.name, s),
+      );
+      const terminated = vscode.debug.onDidTerminateDebugSession((s) =>
+        ended.add(s.configuration.name),
+      );
+      try {
+        await vscode.commands.executeCommand(
+          "runConfigs.run",
+          (await itemNamed("Serve both")).node,
+        );
+        await waitFor(
+          () => sessions.has("web · Serve web") && sessions.has("web · Serve web again"),
+          "both members running",
+        );
+        await vscode.debug.stopDebugging(sessions.get("web · Serve web")!);
+        await waitFor(() => ended.has("web · Serve web again"), "the other member stopped");
+      } finally {
+        started.dispose();
+        terminated.dispose();
+      }
     },
   ],
   [
