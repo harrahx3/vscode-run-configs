@@ -1,10 +1,13 @@
 // Starts / stops configurations and tracks which ones are running.
 import * as vscode from "vscode";
-import type { ConfigRef } from "./store";
+import { bindWorkspaceFolder, debugName } from "../shared/workspace";
+import { isRoot, projectAt, type Project } from "./projects";
+import { readProject, type ConfigRef } from "./store";
 
 const LAST_RUN = "runConfigs.lastRun";
 
 interface LastRun {
+  /** URI of the project folder (kept under this key so existing state still reads). */
   folder: string;
   name: string;
   noDebug: boolean;
@@ -31,27 +34,60 @@ export class Runner implements vscode.Disposable {
     );
   }
 
-  private sameFolder(s: vscode.DebugSession, folder: vscode.WorkspaceFolder): boolean {
-    return !s.workspaceFolder || s.workspaceFolder.uri.toString() === folder.uri.toString();
+  private sameWorkspace(s: vscode.DebugSession, project: Project): boolean {
+    return (
+      !s.workspaceFolder || s.workspaceFolder.uri.toString() === project.workspace.uri.toString()
+    );
   }
 
   /** Top-level sessions of a configuration (for a compound: of any of its members). */
   sessionsOf(ref: ConfigRef, members: readonly string[] = []): vscode.DebugSession[] {
-    const names = ref.section === "compounds" ? members : [ref.name];
+    const names = (ref.section === "compounds" ? members : [ref.name]).map((n) =>
+      debugName(n, isRoot(ref.project) ? undefined : ref.project.name),
+    );
     return [...this.sessions].filter(
-      (s) => names.includes(s.configuration.name) && this.sameFolder(s, ref.folder),
+      (s) => names.includes(s.configuration.name) && this.sameWorkspace(s, ref.project),
     );
   }
 
   async start(ref: ConfigRef, noDebug: boolean): Promise<boolean> {
     await this.state.update(LAST_RUN, {
-      folder: ref.folder.uri.toString(),
+      folder: ref.project.uri.toString(),
       name: ref.name,
       noDebug,
     } satisfies LastRun);
     this.changed.fire();
-    // By name: VS Code resolves it from launch.json, compounds included.
-    return vscode.debug.startDebugging(ref.folder, ref.name, { noDebug });
+    if (isRoot(ref.project))
+      // By name: VS Code resolves it from launch.json, compounds included.
+      return vscode.debug.startDebugging(ref.project.workspace, ref.name, { noDebug });
+    return this.startInProject(ref, noDebug);
+  }
+
+  /**
+   * VS Code reads the launch.json of workspace folders only, so an entry of a sub-project is
+   * started as an object, with its own folder in place of ${workspaceFolder}. A compound starts
+   * its members one after the other.
+   */
+  private async startInProject(ref: ConfigRef, noDebug: boolean): Promise<boolean> {
+    const items = (await readProject(ref.project)).items;
+    const find = (section: ConfigRef["section"], name: string) =>
+      items.find((i) => i.section === section && i.name === name);
+    const members =
+      ref.section === "compounds" ? (find("compounds", ref.name)?.model.members ?? []) : [ref.name];
+    const results: boolean[] = [];
+    for (const name of members) {
+      const config = find("configurations", name);
+      if (!config) continue;
+      const entry = bindWorkspaceFolder(config.entry, ref.project.uri.fsPath);
+      const debugConfig = {
+        ...entry,
+        name: debugName(name, ref.project.name),
+      } as vscode.DebugConfiguration;
+      results.push(
+        await vscode.debug.startDebugging(ref.project.workspace, debugConfig, { noDebug }),
+      );
+    }
+    return results.length > 0 && results.every(Boolean);
   }
 
   async stop(ref: ConfigRef, members: readonly string[] = []): Promise<void> {
@@ -67,11 +103,9 @@ export class Runner implements vscode.Disposable {
 
   lastRun(): (ConfigRef & { noDebug: boolean }) | undefined {
     const last = this.state.get<LastRun>(LAST_RUN);
-    const folder = vscode.workspace.workspaceFolders?.find(
-      (f) => f.uri.toString() === last?.folder,
-    );
-    if (!last || !folder) return undefined;
-    return { folder, section: "configurations", name: last.name, noDebug: last.noDebug };
+    const project = last?.folder ? projectAt(vscode.Uri.parse(last.folder)) : undefined;
+    if (!last || !project) return undefined;
+    return { project, section: "configurations", name: last.name, noDebug: last.noDebug };
   }
 
   dispose(): void {

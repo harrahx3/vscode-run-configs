@@ -11,12 +11,13 @@ import {
 } from "../shared/model";
 import { detect } from "./detect";
 import { webviewHtml } from "./html";
+import type { Project } from "./projects";
 import type { Runner } from "./runner";
-import { readFolder, revealEntry, saveEntry } from "./store";
+import { readProject, revealEntry, saveEntry } from "./store";
 import { allTemplates, hiddenKinds, saveAsTemplate } from "./templates";
 
 export interface EditRequest {
-  folder: vscode.WorkspaceFolder;
+  project: Project;
   model: FormModel;
   original?: LaunchEntry;
   originalSection?: Section;
@@ -58,7 +59,7 @@ export class EditorPanel {
 
   private static keyOf(r: EditRequest): string | undefined {
     if (!r.original) return undefined;
-    return `${r.folder.uri}|${r.originalSection}|${String(r.original.name)}`;
+    return `${r.project.uri}|${r.originalSection}|${String(r.original.name)}`;
   }
 
   readonly panel: vscode.WebviewPanel;
@@ -110,8 +111,8 @@ export class EditorPanel {
   }
 
   private async sendInit(): Promise<void> {
-    const { folder, model, original, originalSection } = this.request;
-    const { items } = await readFolder(folder);
+    const { project, model, original, originalSection } = this.request;
+    const { items } = await readProject(project);
     const self = (i: { name: string; section: Section }) =>
       original && i.name === original.name && i.section === originalSection;
     this.post({
@@ -119,7 +120,7 @@ export class EditorPanel {
       model,
       original,
       originalSection,
-      folderName: folder.name,
+      projectName: project.name,
       otherNames: items.filter((i) => !self(i)).map((i) => i.name),
       memberChoices: [
         ...items.filter((i) => i.section === "configurations").map((i) => i.name),
@@ -130,7 +131,7 @@ export class EditorPanel {
       hiddenKinds: hiddenKinds(),
     });
     const [detection, tasks] = await Promise.all([
-      detect(folder).catch(() => undefined),
+      detect(project).catch(() => undefined),
       tasksWithin(3000),
     ]);
     if (detection) this.post({ type: "hints", hints: detection.hints, tasks });
@@ -150,7 +151,7 @@ export class EditorPanel {
       case "openJson":
         if (this.request.original)
           await revealEntry({
-            folder: this.request.folder,
+            project: this.request.project,
             section: this.request.originalSection ?? "configurations",
             name: String(this.request.original.name),
           });
@@ -162,7 +163,7 @@ export class EditorPanel {
 
   private async pick(field: PickField): Promise<void> {
     const { folders, title } = PICK[field];
-    const root = this.request.folder.uri;
+    const root = this.request.project.uri;
     const picked = await vscode.window.showOpenDialog({
       title,
       defaultUri: root,
@@ -183,8 +184,8 @@ export class EditorPanel {
   }
 
   private async save(model: FormModel, then: "none" | "run" | "debug"): Promise<void> {
-    const { folder, original, originalSection } = this.request;
-    const { items } = await readFolder(folder);
+    const { project, original, originalSection } = this.request;
+    const { items } = await readProject(project);
     const others = items
       .filter((i) => !(original && i.name === original.name && i.section === originalSection))
       .map((i) => i.name);
@@ -195,21 +196,21 @@ export class EditorPanel {
       if (!model.members.includes(member.name) || items.some((i) => i.name === member.name))
         continue;
       const built = toLaunch(member);
-      await saveEntry(folder, built.section, built.entry);
+      await saveEntry(project, built.section, built.entry);
     }
     const built = toLaunch(model, original, originalSection);
     const previous = original
       ? { name: String(original.name), section: originalSection ?? "configurations" }
       : undefined;
-    await saveEntry(folder, built.section, built.entry, previous);
+    await saveEntry(project, built.section, built.entry, previous);
 
-    this.request = { folder, model, original: built.entry, originalSection: built.section };
+    this.request = { project, model, original: built.entry, originalSection: built.section };
     this.rekey();
     this.panel.title = `Edit: ${model.name}`;
     this.post({ type: "saved", model, original: built.entry, originalSection: built.section });
     if (then !== "none")
       await this.runner.start(
-        { folder, section: built.section, name: model.name.trim() },
+        { project, section: built.section, name: model.name.trim() },
         then === "run",
       );
   }

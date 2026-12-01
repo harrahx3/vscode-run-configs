@@ -1,8 +1,10 @@
-// Scans a workspace folder (bounded: excluded build/venv folders, capped file count and size)
+// Scans a project folder (bounded: excluded build/venv folders, capped file count and size)
 // and hands the result to the pure detectCore.
 import * as vscode from "vscode";
+import { relativeTo } from "../shared/workspace";
 import { ENV_TEMPLATE } from "./envNames";
 import { hintsOf, suggest, type Hints, type Scan, type Suggestion } from "./detectCore";
+import type { Project } from "./projects";
 
 const EXCLUDE =
   "**/{node_modules,.venv,venv,.git,dist,build,out,__pycache__,.tox,.mypy_cache,.pytest_cache,.ruff_cache,site-packages,.vscode-test,archive}/**";
@@ -36,17 +38,10 @@ async function exists(uri: vscode.Uri): Promise<boolean> {
   }
 }
 
-async function scanFolder(folder: vscode.WorkspaceFolder): Promise<Scan> {
-  const rel = (uri: vscode.Uri) => vscode.workspace.asRelativePath(uri, false).replace(/\\/g, "/");
-  const relIn = (uri: vscode.Uri) => {
-    const r = rel(uri);
-    // In a multi-root workspace asRelativePath prefixes the folder name.
-    const prefix = `${folder.name}/`;
-    return (vscode.workspace.workspaceFolders?.length ?? 0) > 1 && r.startsWith(prefix)
-      ? r.slice(prefix.length)
-      : r;
-  };
-  const pattern = (glob: string) => new vscode.RelativePattern(folder, glob);
+async function scanProject(project: Project): Promise<Scan> {
+  // Paths are relative to the project folder, whatever workspace it sits in.
+  const relIn = (uri: vscode.Uri) => relativeTo(project.uri.path, uri.path);
+  const pattern = (glob: string) => new vscode.RelativePattern(project.uri, glob);
   const [pyFiles, projectFiles] = await Promise.all([
     vscode.workspace.findFiles(pattern("**/*.py"), EXCLUDE, MAX_PY_FILES),
     vscode.workspace.findFiles(
@@ -89,19 +84,19 @@ async function scanFolder(folder: vscode.WorkspaceFolder): Promise<Scan> {
     [...roots].flatMap((root) =>
       probes.map(async (probe) => {
         const p = root ? `${root}/${probe}` : probe;
-        if (await exists(vscode.Uri.joinPath(folder.uri, p))) known.add(p);
+        if (await exists(vscode.Uri.joinPath(project.uri, p))) known.add(p);
       }),
     ),
   );
   return { texts, exists: known };
 }
 
-/** Suggestions and form hints for a folder; cached briefly so the form opens fast. */
-export function detect(folder: vscode.WorkspaceFolder, fresh = false): Promise<Detection> {
-  const key = folder.uri.toString();
+/** Suggestions and form hints for a project; cached briefly so the form opens fast. */
+export function detect(project: Project, fresh = false): Promise<Detection> {
+  const key = project.uri.toString();
   const hit = cache.get(key);
   if (!fresh && hit && Date.now() - hit.at < CACHE_MS) return hit.result;
-  const result = scanFolder(folder).then((scan) => {
+  const result = scanProject(project).then((scan) => {
     const suggestions = suggest(scan);
     return { suggestions, hints: hintsOf(scan, suggestions) };
   });

@@ -253,7 +253,7 @@ function render(): void {
       "header",
       {},
       h("h1", {}, s.isNew ? "New run configuration" : `Edit “${s.original?.name ?? s.model.name}”`),
-      h("span", { class: "folder" }, icon("folder"), ` ${s.folderName} · .vscode/launch.json`),
+      h("span", { class: "folder" }, icon("folder"), ` ${s.projectName} · .vscode/launch.json`),
     ),
     h("section", {}, h("h2", {}, "What do you want to run?"), kindPicker(s)),
     h(

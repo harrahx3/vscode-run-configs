@@ -5,12 +5,13 @@ import { detect } from "./detect";
 import type { Suggestion } from "./detectCore";
 import { EditorPanel } from "./editorPanel";
 import { uniqueName } from "./launchText";
+import { discoverProjects, where, type Project } from "./projects";
 import type { Runner } from "./runner";
 import {
   deleteEntry,
   findConfig,
   openLaunchJson,
-  readFolder,
+  readProject,
   revealEntry,
   saveEntry,
   type StoredConfig,
@@ -21,11 +22,16 @@ import type { ConfigTree, Node } from "./tree";
 type ConfigNode = Extract<Node, { type: "config" }>;
 type AddItem = vscode.QuickPickItem & { suggestion?: Suggestion; blank?: FormModel["kind"] };
 
-async function chooseFolder(node?: Node): Promise<vscode.WorkspaceFolder | undefined> {
-  if (node?.type === "folder") return node.folder;
-  const folders = vscode.workspace.workspaceFolders ?? [];
-  if (folders.length <= 1) return folders[0];
-  return vscode.window.showWorkspaceFolderPick({ placeHolder: "Which folder?" });
+async function chooseProject(node?: Node): Promise<Project | undefined> {
+  if (node?.type === "project") return node.project;
+  if (node?.type === "config") return node.config.project;
+  const projects = await discoverProjects();
+  if (projects.length <= 1) return projects[0];
+  const picked = await vscode.window.showQuickPick(
+    projects.map((project) => ({ label: project.name, description: where(project), project })),
+    { placeHolder: "Which project?" },
+  );
+  return picked?.project;
 }
 
 /** The configuration a command acts on: the clicked tree item, or one picked from a list. */
@@ -33,11 +39,6 @@ async function configOf(node?: Node): Promise<StoredConfig | undefined> {
   if (node?.type === "config") return (await findConfig(node.config)) ?? node.config;
   const picked = await pickConfig("Which configuration?");
   return picked?.config;
-}
-
-async function allConfigs(): Promise<StoredConfig[]> {
-  const folders = vscode.workspace.workspaceFolders ?? [];
-  return (await Promise.all(folders.map((f) => readFolder(f)))).flatMap((r) => r.items);
 }
 
 const DEBUG_BUTTON = { iconPath: new vscode.ThemeIcon("debug-alt"), tooltip: "Debug" };
@@ -50,19 +51,20 @@ interface Picked {
 }
 
 async function pickConfig(placeHolder: string, withButtons = false): Promise<Picked | undefined> {
-  const configs = await allConfigs();
+  const projects = await discoverProjects();
+  const configs = (await Promise.all(projects.map((p) => readProject(p)))).flatMap((r) => r.items);
   if (!configs.length) {
     const add = await vscode.window.showInformationMessage("No run configuration yet.", "Add one…");
     if (add) await vscode.commands.executeCommand("runConfigs.add");
     return undefined;
   }
-  const multi = (vscode.workspace.workspaceFolders?.length ?? 0) > 1;
+  const multi = projects.length > 1;
   const qp = vscode.window.createQuickPick<vscode.QuickPickItem & { config: StoredConfig }>();
   qp.placeholder = placeHolder;
   qp.matchOnDescription = true;
   qp.items = configs.map((config) => ({
     label: `$(${KINDS.find((k) => k.kind === config.model.kind)?.icon ?? "gear"}) ${config.name}`,
-    description: (multi ? `${config.folder.name} · ` : "") + summary(config.model),
+    description: (multi ? `${config.project.name} · ` : "") + summary(config.model),
     config,
     buttons: withButtons ? [DEBUG_BUTTON, RUN_BUTTON, EDIT_BUTTON] : [],
   }));
@@ -99,11 +101,11 @@ export function registerCommands(
     EditorPanel.show(context, runner, request);
 
   const add = async (node?: Node) => {
-    const folder = await chooseFolder(node);
-    if (!folder) return;
-    const taken = (await readFolder(folder)).items.map((i) => i.name);
+    const project = await chooseProject(node);
+    if (!project) return;
+    const taken = (await readProject(project)).items.map((i) => i.name);
     const qp = vscode.window.createQuickPick<AddItem>();
-    qp.title = `Add a run configuration${(vscode.workspace.workspaceFolders?.length ?? 0) > 1 ? ` to ${folder.name}` : ""}`;
+    qp.title = `Add a run configuration to ${project.name}`;
     qp.placeholder = "Pick a detected configuration, or just press Enter for a blank form";
     qp.matchOnDescription = true;
     qp.matchOnDetail = true;
@@ -123,7 +125,7 @@ export function registerCommands(
         if (chosen || !qp.value.trim()) resolve(chosen ?? blank);
       });
       qp.onDidHide(() => resolve(undefined));
-      detect(folder, true)
+      detect(project, true)
         .then(({ suggestions }) => {
           const fresh = suggestions.filter((s) => !taken.includes(s.model.name));
           // Nothing detected: there is nothing to choose from, go straight to the blank form.
@@ -156,7 +158,7 @@ export function registerCommands(
       : emptyModel(picked.blank);
     if (!picked.suggestion) model.name = "";
     model.name = model.name && uniqueName(model.name, taken);
-    edit({ folder, model, alsoCreate: picked.suggestion?.alsoCreate });
+    edit({ project, model, alsoCreate: picked.suggestion?.alsoCreate });
   };
 
   const start = (noDebug: boolean) => async (node?: Node) => {
@@ -172,8 +174,8 @@ export function registerCommands(
   for (const [id, fn] of Object.entries(tileCommands)) register(id, fn);
   register("runConfigs.refresh", () => tree.refresh());
   register("runConfigs.openLaunchJson", async (node?: Node) => {
-    const folder = node?.type === "config" ? node.config.folder : await chooseFolder(node);
-    if (folder) await openLaunchJson(folder);
+    const project = await chooseProject(node);
+    if (project) await openLaunchJson(project);
   });
   register("runConfigs.debug", start(false));
   register("runConfigs.run", start(true));
@@ -189,7 +191,7 @@ export function registerCommands(
     const config = await configOf(node);
     if (config)
       edit({
-        folder: config.folder,
+        project: config.project,
         model: config.model,
         original: config.entry,
         originalSection: config.section,
@@ -198,11 +200,11 @@ export function registerCommands(
   register("runConfigs.duplicate", async (node?: ConfigNode) => {
     const config = await configOf(node);
     if (!config) return;
-    const taken = (await readFolder(config.folder)).items.map((i) => i.name);
+    const taken = (await readProject(config.project)).items.map((i) => i.name);
     const model = { ...structuredClone(config.model), name: uniqueName(config.name, taken) };
     const entry = { ...structuredClone(config.entry), name: model.name };
-    await saveEntry(config.folder, config.section, entry);
-    edit({ folder: config.folder, model, original: entry, originalSection: config.section });
+    await saveEntry(config.project, config.section, entry);
+    edit({ project: config.project, model, original: entry, originalSection: config.section });
   });
   register("runConfigs.delete", async (node?: ConfigNode) => {
     const config = await configOf(node);
@@ -227,7 +229,7 @@ export function registerCommands(
     const { config, action } = picked;
     if (action === "edit")
       return edit({
-        folder: config.folder,
+        project: config.project,
         model: config.model,
         original: config.entry,
         originalSection: config.section,
@@ -270,7 +272,7 @@ export function createStatusBar(runner: Runner): vscode.Disposable {
 }
 
 /** Saves a form model without the UI (used by the integration tests). */
-export async function saveModel(folder: vscode.WorkspaceFolder, model: FormModel): Promise<void> {
+export async function saveModel(project: Project, model: FormModel): Promise<void> {
   const built = toLaunch(model);
-  await saveEntry(folder, built.section, built.entry);
+  await saveEntry(project, built.section, built.entry);
 }

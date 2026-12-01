@@ -143,7 +143,7 @@ function emptyModel(kind) {
 const init = (model, extra = {}) => ({
   type: "init",
   model,
-  folderName: "backend-api",
+  projectName: "backend-api",
   otherNames: ["api"],
   memberChoices: ["api", "pnpm dev (web)"],
   isNew: true,

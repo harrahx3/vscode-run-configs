@@ -34,6 +34,20 @@ const files = {
     ]
 }
 `,
+  // A sub-project of the workspace: its own launch.json, shown as a group of its own.
+  "web/.vscode/launch.json": `{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Serve web",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "npm run wait",
+            "cwd": "\${workspaceFolder}",
+        },
+    ]
+}
+`,
 };
 for (const [path, text] of Object.entries(files)) {
   mkdirSync(dirname(join(target, path)), { recursive: true });

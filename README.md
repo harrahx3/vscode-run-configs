@@ -7,6 +7,9 @@ side panel and a form, instead of editing `.vscode/launch.json` by hand.
 
 - **A side panel** (the ▷ icon in the activity bar) lists every configuration of every workspace
   folder, with a one-line summary (`uvicorn app.main:app :8001 (reload)`, `pnpm dev in web`…).
+  A folder that holds several projects (a sub-folder with a `pyproject.toml`, `package.json`,
+  `requirements.txt` or its own `.vscode/launch.json`) is split into one group per project, each
+  with its own launch.json.
   Hover an item for its buttons: **Debug**, **Run** (without the debugger), **Edit**; a running
   one shows **Restart** and **Stop**. Right-click for Duplicate, Delete and Show in launch.json.
 - **Add configuration (+)** scans the project and suggests ready-made configurations:

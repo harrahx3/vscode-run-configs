@@ -25,6 +25,8 @@ async function api(): Promise<any> {
 
 const folders = () => vscode.workspace.workspaceFolders!;
 const folderNamed = (name: string) => folders().find((f) => f.name === name)!;
+// The root project of a workspace folder, as the extension API takes it.
+const asProject = (f: vscode.WorkspaceFolder) => ({ name: f.name, uri: f.uri, workspace: f });
 const text = async (f: vscode.WorkspaceFolder) =>
   new TextDecoder().decode(
     await vscode.workspace.fs.readFile(vscode.Uri.joinPath(f.uri, ".vscode", "launch.json")),
@@ -54,11 +56,12 @@ const tests: [string, () => Promise<void>][] = [
     },
   ],
   [
-    "the side panel groups the configurations by folder",
+    "the side panel groups the configurations by folder and by sub-project",
     async () => {
+      // Each folder holds a sub-project "web" of its own, listed after its folder.
       assert.deepStrictEqual(
         (await rootNodes()).map((n) => n.item.label),
-        ["alpha", "beta"],
+        ["alpha", "web", "beta", "web"],
       );
       for (const name of ["alpha", "beta"])
         assert.deepStrictEqual(
@@ -71,7 +74,7 @@ const tests: [string, () => Promise<void>][] = [
     "the project scan of one folder reports folder-relative paths and only its own files",
     async () => {
       const { detect } = await api();
-      const { suggestions } = await detect(folderNamed("beta"), true);
+      const { suggestions } = await detect(asProject(folderNamed("beta")), true);
       const names = suggestions.map((s: any) => s.model.name);
       assert.ok(names.includes("FastAPI app.main:app"), names.join(", "));
       assert.ok(names.includes("Run hello.py (scripts)"), names.join(", "));
@@ -85,9 +88,9 @@ const tests: [string, () => Promise<void>][] = [
     "saving a model writes to the launch.json of its own folder only",
     async () => {
       const { detect, saveModel } = await api();
-      const { suggestions } = await detect(folderNamed("beta"));
+      const { suggestions } = await detect(asProject(folderNamed("beta")));
       const fastapi = suggestions.find((s: any) => s.model.kind === "fastapi").model;
-      await saveModel(folderNamed("beta"), fastapi);
+      await saveModel(asProject(folderNamed("beta")), fastapi);
       assert.match(await text(folderNamed("beta")), /"module": "uvicorn"/);
       assert.doesNotMatch(await text(folderNamed("alpha")), /uvicorn/);
       await waitFor(
@@ -150,10 +153,10 @@ const tests: [string, () => Promise<void>][] = [
     async () => {
       vscode.workspace.updateWorkspaceFolders(1, 1);
       await waitFor(() => folders().length === 1, "one folder left");
-      // With a single folder the panel lists its configurations directly.
+      // One folder left: its own group and its sub-project "web", no group for beta any more.
       await waitFor(
-        async () => (await rootNodes()).every((n) => n.node.type === "config"),
-        "flat list",
+        async () => (await rootNodes()).map((n) => n.item.label).join() === "alpha,web",
+        "alpha and web only",
       );
     },
   ],

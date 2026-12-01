@@ -31,7 +31,7 @@ export interface InitMessage {
   /** The entry being edited (undefined for a new one): its unknown keys are kept on save. */
   original?: LaunchEntry;
   originalSection?: Section;
-  folderName: string;
+  projectName: string;
   /** Names of the folder's other configurations (unique names, compound members). */
   otherNames: string[];
   /** Configurations a compound may include (the folder's non-compound ones). */

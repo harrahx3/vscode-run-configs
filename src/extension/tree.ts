@@ -1,13 +1,14 @@
-// The side panel: workspace folders (when several) -> their configurations.
+// The side panel: the projects of the workspace (when there are several) -> their configurations.
 import * as vscode from "vscode";
 import { KINDS, summary } from "../shared/model";
 import type { Runner } from "./runner";
-import { launchUri, readFolder, type StoredConfig } from "./store";
+import { discoverProjects, where, type Project } from "./projects";
+import { launchUri, readProject, type StoredConfig } from "./store";
 
 export type Node =
-  | { type: "folder"; folder: vscode.WorkspaceFolder }
+  | { type: "project"; project: Project }
   | { type: "config"; config: StoredConfig }
-  | { type: "error"; folder: vscode.WorkspaceFolder; message: string };
+  | { type: "error"; project: Project; message: string };
 
 const KIND_ICON = Object.fromEntries(KINDS.map((k) => [k.kind, k.icon]));
 
@@ -36,34 +37,39 @@ export class ConfigTree implements vscode.TreeDataProvider<Node>, vscode.Disposa
   }
 
   async getChildren(node?: Node): Promise<Node[]> {
-    const folders = vscode.workspace.workspaceFolders ?? [];
     if (!node) {
-      if (folders.length === 1) return this.configsOf(folders[0]);
-      return folders.map((folder) => ({ type: "folder", folder }));
+      const projects = await discoverProjects();
+      if (projects.length === 1) return this.configsOf(projects[0]);
+      return projects.map((project) => ({ type: "project", project }));
     }
-    return node.type === "folder" ? this.configsOf(node.folder) : [];
+    return node.type === "project" ? this.configsOf(node.project) : [];
   }
 
-  private async configsOf(folder: vscode.WorkspaceFolder): Promise<Node[]> {
-    const read = await readFolder(folder);
+  private async configsOf(project: Project): Promise<Node[]> {
+    const read = await readProject(project);
     const nodes: Node[] = read.items.map((config) => ({ type: "config", config }));
-    if (read.error) nodes.unshift({ type: "error", folder, message: read.error });
+    if (read.error) nodes.unshift({ type: "error", project, message: read.error });
     return nodes;
   }
 
   getTreeItem(node: Node): vscode.TreeItem {
-    if (node.type === "folder") {
-      const item = new vscode.TreeItem(node.folder.name, vscode.TreeItemCollapsibleState.Expanded);
+    if (node.type === "project") {
+      const item = new vscode.TreeItem(node.project.name, vscode.TreeItemCollapsibleState.Expanded);
       item.iconPath = vscode.ThemeIcon.Folder;
       item.contextValue = "folder";
-      item.resourceUri = node.folder.uri;
+      item.description = where(node.project) || undefined;
+      item.resourceUri = node.project.uri;
       return item;
     }
     if (node.type === "error") {
       const item = new vscode.TreeItem(node.message);
       item.iconPath = new vscode.ThemeIcon("warning");
       item.description = "click to open it";
-      item.command = { command: "vscode.open", title: "Open", arguments: [launchUri(node.folder)] };
+      item.command = {
+        command: "vscode.open",
+        title: "Open",
+        arguments: [launchUri(node.project)],
+      };
       return item;
     }
     const { config } = node;

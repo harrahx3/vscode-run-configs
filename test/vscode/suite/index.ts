@@ -23,13 +23,18 @@ async function api(): Promise<any> {
 }
 
 const folder = () => vscode.workspace.workspaceFolders![0];
+// The root project of a workspace folder, as the extension API takes it.
+const asProject = (f: vscode.WorkspaceFolder) => ({ name: f.name, uri: f.uri, workspace: f });
 const launchUri = () => vscode.Uri.joinPath(folder().uri, ".vscode", "launch.json");
 const launchText = async () =>
   new TextDecoder().decode(await vscode.workspace.fs.readFile(launchUri()));
 
+/** The configuration items of the panel, looking inside each project group. */
 async function treeItems(): Promise<{ node: any; item: vscode.TreeItem }[]> {
   const { tree } = await api();
-  const nodes = await tree.getChildren();
+  const top: any[] = await tree.getChildren();
+  const nodes: any[] = [];
+  for (const n of top) nodes.push(...(n.type === "project" ? await tree.getChildren(n) : [n]));
   return nodes.map((node: any) => ({ node, item: tree.getTreeItem(node) }));
 }
 const labels = async () => (await treeItems()).map((i) => i.item.label);
@@ -93,16 +98,66 @@ const tests: [string, () => Promise<void>][] = [
     "the side panel lists the configurations of launch.json",
     async () => {
       assert.ok((await api()).tree, "extension activated");
-      assert.deepStrictEqual(await labels(), ["Wait a minute"]);
+      assert.deepStrictEqual(await labels(), ["Wait a minute", "Serve web"]);
       const { item } = await itemNamed("Wait a minute");
       assert.strictEqual(item.description, "npm run wait in web");
       assert.strictEqual(item.contextValue, "config.idle");
     },
   ],
   [
+    "a sub-project is its own group in the side panel, with its own configurations",
+    async () => {
+      const { tree } = await api();
+      const groups: any[] = (await tree.getChildren()).filter((n: any) => n.type === "project");
+      assert.deepStrictEqual(
+        groups.map((n) => n.project.name),
+        [folder().name, "web"],
+      );
+      const web = groups.find((n) => n.project.name === "web");
+      const children = await tree.getChildren(web);
+      assert.deepStrictEqual(
+        children.map((n: any) => n.config.name),
+        ["Serve web"],
+      );
+    },
+  ],
+  [
+    "a sub-project configuration runs in its own folder, under a name that says which project",
+    async () => {
+      const started = new Promise<vscode.DebugSession>((resolve) => {
+        const sub = vscode.debug.onDidStartDebugSession((s) => {
+          if (s.configuration.name === "web · Serve web") {
+            sub.dispose();
+            resolve(s);
+          }
+        });
+      });
+      await vscode.commands.executeCommand("runConfigs.run", (await itemNamed("Serve web")).node);
+      const session = await started;
+      assert.strictEqual(
+        session.configuration.cwd,
+        vscode.Uri.joinPath(folder().uri, "web").fsPath,
+      );
+      await waitFor(
+        async () => (await itemNamed("Serve web")).item.contextValue === "config.running",
+        "sub-project running state",
+      );
+      const ended = new Promise<void>((resolve) => {
+        const sub = vscode.debug.onDidTerminateDebugSession((s) => {
+          if (s === session) {
+            sub.dispose();
+            resolve();
+          }
+        });
+      });
+      await vscode.commands.executeCommand("runConfigs.stop", (await itemNamed("Serve web")).node);
+      await ended;
+    },
+  ],
+  [
     "the project scan suggests the FastAPI app, tests, scripts and a full-stack compound",
     async () => {
-      const { suggestions } = await (await api()).detect(folder(), true);
+      const { suggestions } = await (await api()).detect(asProject(folder()), true);
       const names = suggestions.map((s: any) => s.model.name);
       for (const expected of [
         "Backend + frontend",
@@ -121,9 +176,9 @@ const tests: [string, () => Promise<void>][] = [
     "saving a form model appends to launch.json and keeps its comments",
     async () => {
       const { detect, saveModel } = await api();
-      const { suggestions } = await detect(folder());
+      const { suggestions } = await detect(asProject(folder()));
       const fastapi = suggestions.find((s: any) => s.model.kind === "fastapi").model;
-      await saveModel(folder(), fastapi);
+      await saveModel(asProject(folder()), fastapi);
       const text = await launchText();
       assert.match(text, /\/\/ Kept by every edit\./);
       assert.match(text, /"module": "uvicorn"/);

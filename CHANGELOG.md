@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Several projects in one folder**: a workspace folder (or a multi-root workspace) that holds
+  sub-folders with projects is listed as one group per project, each with its own
+  `.vscode/launch.json`. Running one of them starts it in its own folder; its debug session is
+  named `project · configuration`.
+
 ## 1.1.1 — 2026-11-23
 
 - **Right-click on the form's tiles**: edit or delete a template, hide a built-in tile, add a
