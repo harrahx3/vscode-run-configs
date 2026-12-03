@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — 2026-12-03
 
 - **Several projects in one folder**: a workspace folder (or a multi-root workspace) that holds
   sub-folders with projects is listed as one group per project, each with its own
